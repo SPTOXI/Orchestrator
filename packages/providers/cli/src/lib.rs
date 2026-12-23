@@ -274,3 +274,61 @@ impl CliManager {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orchestrator_core::MemorySink;
+
+    #[test]
+    fn find_program_respects_configured_path_and_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("custom-cli");
+        std::fs::write(&fake, "#!/bin/sh\n").unwrap();
+        let found = find_program(CliKind::ClaudeCode, fake.to_str());
+        assert_eq!(found, Some(fake));
+
+        let missing = dir.path().join("does-not-exist");
+        assert_eq!(find_program(CliKind::ClaudeCode, missing.to_str()), None);
+    }
+
+    #[tokio::test]
+    async fn status_reports_missing_configured_program() {
+        let st = status(CliKind::Codex, Some("/caminho/inexistente/codex-xyz")).await;
+        assert!(st.program.is_none());
+        assert!(st.logged_in.is_none());
+        assert!(st.detail.as_deref().unwrap().contains("não existe"));
+    }
+
+    #[tokio::test]
+    async fn manager_warns_on_invalid_clis_json_and_persists_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clis.json");
+        std::fs::write(&path, "{invalid json").unwrap();
+        let server = ToolServer::start().await.unwrap();
+        let sink = Arc::new(MemorySink::new());
+        let registry = Arc::new(ProviderRegistry::new(sink));
+
+        let (manager, warning) = CliManager::open(
+            Some(&path),
+            registry.clone(),
+            server.clone(),
+            dir.path().into(),
+        );
+        assert!(warning.as_deref().unwrap().contains("clis.json inválido"));
+        assert!(!manager.settings(CliKind::Gemini).enabled);
+
+        let settings = CliSettings {
+            enabled: true,
+            models: vec!["gemini-2.5-pro".into()],
+            ..Default::default()
+        };
+        manager.save(CliKind::Gemini, settings.clone()).unwrap();
+        assert!(registry.get(&"gemini-cli".into()).is_some());
+
+        let (reloaded, warning) =
+            CliManager::open(Some(&path), registry, server, dir.path().into());
+        assert!(warning.is_none());
+        assert_eq!(reloaded.settings(CliKind::Gemini), settings);
+    }
+}

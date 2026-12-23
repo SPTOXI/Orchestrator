@@ -45,6 +45,13 @@ cada fase em [`docs/phases/`](./docs/phases).
 | — | Configurações, regras e skills, servidores MCP, assinaturas por CLI e modelos offline ([ADR-0021](./docs/adr/0021-configuracoes-assinaturas-offline-e-mcp.md), [docs/settings.md](./docs/settings.md)) | ✅ concluída |
 | — | Dados preservados nas atualizações: backups automáticos, restauração e gravação segura ([ADR-0022](./docs/adr/0022-dados-preservados-nas-atualizacoes.md)) | ✅ concluída |
 | — | Vários projetos abertos na barra lateral e projetos relacionados, cujas IAs se consultam ([ADR-0023](./docs/adr/0023-varios-projetos-e-projetos-relacionados.md)) | ✅ concluída |
+| — | Conselho que analisa junto, com reserva entre os membros ([ADR-0024](./docs/adr/0024-conselho-que-analisa-junto.md)) | ✅ concluída |
+| — | Motor local próprio (`llama.cpp`), sem Ollama ([ADR-0025](./docs/adr/0025-motor-local-proprio.md)) | ✅ concluída |
+| — | Economia de tokens nas ferramentas, schemas e pedidos ([ADR-0026](./docs/adr/0026-economia-de-tokens-nas-ferramentas-e-nos-pedidos.md)) | ✅ concluída |
+
+Versão atual publicada: **`v0.2.0`** (ver [`CHANGELOG.md`](./CHANGELOG.md)).
+Licença [MIT](./LICENSE). Contribuições e política de segurança em
+[`CONTRIBUTING.md`](./CONTRIBUTING.md) e [`SECURITY.md`](./SECURITY.md).
 
 A ordem das Fases 4–5 foi redefinida na
 [ADR-0010](./docs/adr/0010-providers-por-api-com-cadastro-livre.md):

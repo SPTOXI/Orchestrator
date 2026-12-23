@@ -36,11 +36,16 @@ jobs:
         run: cargo test -p orchestrator-core -p orchestrator-git -p orchestrator-runtime -p orchestrator-providers -p orchestrator-provider-api -p orchestrator-router -p orchestrator-memory -p orchestrator-engine -p orchestrator-agents -p orchestrator-mcp -p orchestrator-provider-cli -p orchestrator-local
 
   desktop:
-    name: Desktop (ubuntu-latest)
-    runs-on: ubuntu-latest
+    name: Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Tauri system dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
@@ -58,10 +63,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Version (one version everywhere, ADR-0019)
+        if: matrix.os == 'ubuntu-latest'
         run: pnpm version:check && pnpm test:scripts
       - name: Typecheck
+        if: matrix.os == 'ubuntu-latest'
         run: pnpm typecheck
+      - name: Frontend lint
+        if: matrix.os == 'ubuntu-latest'
+        run: pnpm lint
       - name: Frontend tests
+        if: matrix.os == 'ubuntu-latest'
         run: pnpm test:web
       - name: Frontend build
         run: pnpm --filter @orchestrator/desktop build

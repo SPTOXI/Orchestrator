@@ -257,3 +257,229 @@ async fn handle(ctx: &TurnContext, message: Value) -> Option<Value> {
         Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orchestrator_core::{
+        ProviderId, SessionEvent, SessionId, ToolCall, ToolDefinition, ToolError, ToolErrorKind,
+        ToolResult, TurnId,
+    };
+    use orchestrator_providers::{ToolExecutor, TurnObserver};
+    use std::path::PathBuf;
+
+    struct StubExecutor;
+    struct NoopObserver;
+
+    impl TurnObserver for NoopObserver {
+        fn event(&self, _event: SessionEvent) {}
+    }
+
+    #[async_trait::async_trait]
+    impl ToolExecutor for StubExecutor {
+        fn tools(&self) -> Vec<ToolDefinition> {
+            vec![ToolDefinition {
+                name: "fs.read".into(),
+                group: "fs".into(),
+                description: "Read a file".into(),
+                parameters: json!({"type": "object"}),
+                read_only: true,
+            }]
+        }
+
+        async fn execute(&self, call: ToolCall) -> ToolResult {
+            let now = chrono::Utc::now();
+            if call.tool == "fs.read" {
+                ToolResult {
+                    call_id: call.id,
+                    tool: call.tool,
+                    ok: true,
+                    output: json!({"content": "ok"}),
+                    error: None,
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: 0,
+                }
+            } else {
+                ToolResult {
+                    call_id: call.id,
+                    tool: call.tool,
+                    ok: false,
+                    output: Value::Null,
+                    error: Some(ToolError::new(ToolErrorKind::NotFound, "missing")),
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: 0,
+                }
+            }
+        }
+    }
+
+    async fn send_http(addr: SocketAddr, method: &str, path: &str, body: &str) -> (u16, String) {
+        let mut socket = TcpStream::connect(addr).await.unwrap();
+        let req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        socket.write_all(req.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let (head, rest) = loop {
+            if let Some(at) = find(&raw, b"\r\n\r\n") {
+                break (
+                    String::from_utf8_lossy(&raw[..at]).to_string(),
+                    raw[at + 4..].to_vec(),
+                );
+            }
+            let n = socket.read(&mut chunk).await.unwrap();
+            assert!(n > 0, "server closed before sending headers");
+            raw.extend_from_slice(&chunk[..n]);
+        };
+        let status = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let len = head
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let mut payload = rest;
+        while payload.len() < len {
+            let n = socket.read(&mut chunk).await.unwrap();
+            assert!(n > 0, "server closed before sending full body");
+            payload.extend_from_slice(&chunk[..n]);
+        }
+        payload.truncate(len);
+        (status, String::from_utf8_lossy(&payload).to_string())
+    }
+
+    fn turn_ctx() -> TurnContext {
+        TurnContext::new(
+            SessionId::new(),
+            ProviderId::from("test"),
+            TurnId::new(),
+            PathBuf::from("."),
+            Arc::new(StubExecutor),
+            Arc::new(NoopObserver),
+            tokio_util::sync::CancellationToken::new(),
+        )
+    }
+
+    #[test]
+    fn wire_and_tool_names_round_trip() {
+        assert_eq!(wire_name("filesystem.read"), "filesystem__read");
+        assert_eq!(tool_name("filesystem__read"), "filesystem.read");
+        assert_eq!(find(b"abc\r\n\r\ndef", b"\r\n\r\n"), Some(3));
+        assert_eq!(find(b"abcdef", b"\r\n\r\n"), None);
+    }
+
+    #[tokio::test]
+    async fn tool_server_handles_mcp_lifecycle_and_errors() {
+        let server = ToolServer::start().await.unwrap();
+        let route = server.route(turn_ctx());
+        let path = route
+            .url
+            .strip_prefix(&format!("http://{}", server.addr()))
+            .unwrap()
+            .to_owned();
+
+        // Unknown route & invalid HTTP methods / JSON.
+        let (status, _) = send_http(server.addr(), "POST", "/t/nope", "{}").await;
+        assert_eq!(status, 404);
+        let (status, _) = send_http(server.addr(), "GET", &path, "").await;
+        assert_eq!(status, 405);
+        let (status, body) = send_http(server.addr(), "POST", &path, "{bad").await;
+        assert_eq!(status, 400);
+        assert!(body.contains("-32700"));
+
+        // Notification returns 202 with empty body.
+        let (status, body) = send_http(
+            server.addr(),
+            "POST",
+            &path,
+            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+        )
+        .await;
+        assert_eq!(status, 202);
+        assert!(body.is_empty());
+
+        // Initialize, ping, resources/list, prompts/list, unknown method.
+        let (status, body) = send_http(
+            server.addr(),
+            "POST",
+            &path,
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}).to_string(),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let init: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(init["result"]["serverInfo"]["name"], "orchestrator");
+
+        let (_, body) = send_http(
+            server.addr(),
+            "POST",
+            &path,
+            &json!([
+                {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+                {"jsonrpc": "2.0", "id": 3, "method": "resources/list"},
+                {"jsonrpc": "2.0", "id": 4, "method": "prompts/list"},
+                {"jsonrpc": "2.0", "id": 5, "method": "unknown/method"},
+                {"jsonrpc": "2.0", "method": "notifications/only"}
+            ])
+            .to_string(),
+        )
+        .await;
+        let batch: Vec<Value> = serde_json::from_str(&body).unwrap();
+        assert_eq!(batch.len(), 4);
+        assert_eq!(batch[3]["error"]["code"], -32601);
+
+        // tools/list and tools/call (ok and error).
+        let (_, body) = send_http(
+            server.addr(),
+            "POST",
+            &path,
+            &json!({"jsonrpc": "2.0", "id": 6, "method": "tools/list"}).to_string(),
+        )
+        .await;
+        let list: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(list["result"]["tools"][0]["name"], "fs__read");
+
+        let (_, body) = send_http(
+            server.addr(),
+            "POST",
+            &path,
+            &json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "fs__read", "arguments": {}}}).to_string(),
+        )
+        .await;
+        let ok: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(ok["result"]["isError"], false);
+
+        let (_, body) = send_http(
+            server.addr(),
+            "POST",
+            &path,
+            &json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "fs__nope", "arguments": {}}}).to_string(),
+        )
+        .await;
+        let err: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(err["result"]["isError"], true);
+        assert!(err["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("missing"));
+
+        // DELETE succeeds while active; dropping the route closes the URL.
+        let (status, _) = send_http(server.addr(), "DELETE", &path, "").await;
+        assert_eq!(status, 200);
+        drop(route);
+        let (status, _) = send_http(server.addr(), "POST", &path, "{}").await;
+        assert_eq!(status, 404);
+    }
+}
