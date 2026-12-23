@@ -587,4 +587,165 @@ mod tests {
         );
         assert!(settings["tools"]["exclude"].as_array().unwrap().len() > 5);
     }
+
+    #[test]
+    fn kind_lookup_and_extended_parsing() {
+        for kind in ALL {
+            assert_eq!(CliKind::from_id(kind.id()), Some(kind));
+            assert!(!kind.name().is_empty());
+            assert!(!kind.vendor().is_empty());
+            assert!(!kind.program().is_empty());
+            assert!(!kind.subscription().is_empty());
+            assert!(!kind.install_command().is_empty());
+            assert!(!kind.login_command().is_empty());
+            assert!(!kind.login_hint().is_empty());
+        }
+        assert_eq!(CliKind::from_id("unknown"), None);
+        assert_eq!(
+            CliKind::ClaudeCode.default_models(),
+            vec!["sonnet", "opus", "haiku"]
+        );
+
+        // Claude: thinking delta, assistant message with text + tool_use, cache write usage.
+        assert_eq!(
+            parse(
+                CliKind::ClaudeCode,
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hmm"}}}"#
+            ),
+            vec![Event::Reasoning("hmm".into())]
+        );
+        assert_eq!(
+            parse(
+                CliKind::ClaudeCode,
+                r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hi"},{"type":"tool_use","name":"mcp__orchestrator__fs__read"}]}}"#
+            ),
+            vec![
+                Event::Message("hi".into()),
+                Event::Tool("mcp__orchestrator__fs__read".into())
+            ]
+        );
+        let res = parse(
+            CliKind::ClaudeCode,
+            r#"{"type":"result","subtype":"success","usage":{"input_tokens":5,"cache_read_input_tokens":10,"cache_creation_input_tokens":20,"output_tokens":7},"result":"ok"}"#,
+        );
+        assert_eq!(
+            res[0],
+            Event::Usage(TokenUsage {
+                input_tokens: 35,
+                output_tokens: 7,
+                cached_input_tokens: 10,
+                cache_write_tokens: 20,
+                ..Default::default()
+            })
+        );
+
+        // Codex: reasoning, mcp_tool_call, command_execution, item error, turn.completed.
+        assert_eq!(
+            parse(
+                CliKind::Codex,
+                r#"{"type":"item.completed","item":{"type":"reasoning","text":"think"}}"#
+            ),
+            vec![Event::Reasoning("think".into())]
+        );
+        assert_eq!(
+            parse(
+                CliKind::Codex,
+                r#"{"type":"item.completed","item":{"type":"mcp_tool_call","tool":"fs__read"}}"#
+            ),
+            vec![Event::Tool("fs__read".into())]
+        );
+        assert!(matches!(
+            parse(
+                CliKind::Codex,
+                r#"{"type":"item.completed","item":{"type":"command_execution","command":"ls"}}"#
+            )[0],
+            Event::Notice(_)
+        ));
+        assert_eq!(
+            parse(
+                CliKind::Codex,
+                r#"{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":4,"cached_input_tokens":3}}"#
+            ),
+            vec![Event::Usage(TokenUsage {
+                input_tokens: 12,
+                output_tokens: 4,
+                cached_input_tokens: 3,
+                ..Default::default()
+            })]
+        );
+
+        // Gemini: init, non-delta message, tool_use, error notice, failed result.
+        assert_eq!(
+            parse(CliKind::Gemini, r#"{"type":"init","session_id":"g1"}"#),
+            vec![Event::Session("g1".into())]
+        );
+        assert_eq!(
+            parse(
+                CliKind::Gemini,
+                r#"{"type":"message","role":"assistant","content":"full","delta":false}"#
+            ),
+            vec![Event::Message("full".into())]
+        );
+        assert_eq!(
+            parse(
+                CliKind::Gemini,
+                r#"{"type":"tool_use","tool_name":"fs__read"}"#
+            ),
+            vec![Event::Tool("fs__read".into())]
+        );
+        assert_eq!(
+            parse(
+                CliKind::Gemini,
+                r#"{"type":"result","status":"error","error":{"message":"boom"}}"#
+            ),
+            vec![Event::Error("boom".into())]
+        );
+    }
+
+    #[test]
+    fn invocation_handles_ephemeral_own_tools_no_mcp_and_extra_args() {
+        let dir = tempfile::tempdir().unwrap();
+        let extra = vec!["--flag".to_owned()];
+        let plan = |kind, mcp_url, own_tools, ephemeral| RunPlan {
+            kind,
+            model: None,
+            session: "sid",
+            resume: false,
+            thread: None,
+            mcp_url,
+            own_tools,
+            project: dir.path(),
+            scratch: dir.path(),
+            system: None,
+            ephemeral,
+            skills_off: false,
+            extra_args: &extra,
+        };
+
+        let claude = invocation(&plan(CliKind::ClaudeCode, None, false, true))
+            .unwrap()
+            .args;
+        assert!(claude.contains(&"--no-session-persistence".to_owned()));
+        assert!(!claude.contains(&"--strict-mcp-config".to_owned()));
+        assert!(!claude.contains(&SKILLS_OFF_FLAG.to_owned()));
+        assert_eq!(claude.last().map(String::as_str), Some("--flag"));
+
+        let codex = invocation(&plan(CliKind::Codex, None, true, true))
+            .unwrap()
+            .args;
+        assert!(!codex.contains(&"read-only".to_owned()));
+        assert!(codex.contains(&"--ephemeral".to_owned()));
+        assert_eq!(codex.last().map(String::as_str), Some("--flag"));
+
+        let gemini = invocation(&plan(CliKind::Gemini, None, true, true)).unwrap();
+        assert!(!gemini.args.contains(&"--session-id".to_owned()));
+        assert!(!gemini
+            .args
+            .contains(&"--allowed-mcp-server-names".to_owned()));
+        let settings: Value =
+            serde_json::from_str(&std::fs::read_to_string(&gemini.env[0].1).unwrap()).unwrap();
+        assert!(settings.get("mcpServers").is_none());
+        assert!(settings.get("tools").is_none());
+        assert_eq!(gemini.args.last().map(String::as_str), Some("--flag"));
+    }
 }

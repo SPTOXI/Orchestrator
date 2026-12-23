@@ -23,6 +23,8 @@ export function createChannel<T>(
   let registration: Promise<void> | null = null;
 
   const dispatch = (event: T) => {
+    // Snapshot so handlers can safely subscribe/unsubscribe during dispatch.
+    // oxlint-disable-next-line unicorn/no-useless-spread
     for (const handler of [...handlers]) handler(event);
   };
 

@@ -92,6 +92,7 @@ export function withEol(text: string, eol: Eol): string {
 }
 
 // ANSI escape sequences (colors, cursor movement) for plain-text views.
+// oxlint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
 
 export function stripAnsi(text: string): string {

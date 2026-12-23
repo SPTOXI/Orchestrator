@@ -175,8 +175,10 @@ de atualização local:
 
 **Limitações conhecidas:**
 
-- Nenhum release foi publicado: criar e publicar o primeiro é do usuário
-  (`docs/release.md`), depois de gerar a chave e os segredos.
+- *(Atualização pós-fase: os releases `v0.1.0` a `v0.2.0` foram publicados no
+  GitHub com os instaladores dos três sistemas, mas ainda sem as chaves de
+  assinatura da atualização automática — issue #4 — e sem certificado Windows —
+  issue #3.)*
 - Assinatura de código: macOS pronto para os segredos `APPLE_*`; Windows
   ainda sem certificado (SmartScreen avisa).
 - Validação manual só no Linux (`deb`; AppImage aberto, sem atualizar,

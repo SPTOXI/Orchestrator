@@ -261,4 +261,78 @@ mod tests {
             "no command"
         );
     }
+
+    #[test]
+    fn config_validation_labels_and_timeouts() {
+        let mut cfg = ServerConfig {
+            id: "my-srv-1".into(),
+            name: "  ".into(),
+            transport: Transport::Stdio,
+            command: "npx".into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            cwd: None,
+            url: String::new(),
+            headers: BTreeMap::new(),
+            enabled: true,
+            timeout_secs: None,
+            disabled_tools: Vec::new(),
+        };
+        assert_eq!(cfg.label(), "my-srv-1");
+        cfg.name = "Meu MCP".into();
+        assert_eq!(cfg.label(), "Meu MCP");
+        assert_eq!(cfg.timeout().as_secs(), DEFAULT_TIMEOUT_SECS);
+        cfg.timeout_secs = Some(0);
+        assert_eq!(cfg.timeout().as_secs(), 1, "clamped to at least 1s");
+        cfg.timeout_secs = Some(42);
+        assert_eq!(cfg.timeout().as_secs(), 42);
+        assert!(cfg.validate().is_ok());
+
+        cfg.command = "   ".into();
+        assert!(cfg.validate().is_err());
+
+        cfg.transport = Transport::Http;
+        cfg.url = "ftp://example.com/mcp".into();
+        assert!(cfg.validate().is_err());
+        cfg.url = "http://127.0.0.1:8080/mcp".into();
+        assert!(cfg.validate().is_ok());
+        cfg.url = "https://example.com/mcp".into();
+        assert!(cfg.validate().is_ok());
+
+        assert!(!valid_id(""));
+        assert!(!valid_id("1abc"));
+        assert!(!valid_id("Upper"));
+        assert!(!valid_id("bad_char"));
+        assert!(!valid_id("a".repeat(25).as_str()));
+        assert!(valid_id("a".repeat(24).as_str()));
+    }
+
+    #[test]
+    fn import_variants_and_errors() {
+        assert!(import("{not json").is_err());
+        assert!(import(r#"{"mcpServers": {}}"#).is_err());
+        assert!(import(r#"{"servers": {"bad": {"url": "ws://host"}}}"#).is_err());
+
+        // `servers` wrapper, `httpUrl`, timeout in ms, and explicit stdio over url.
+        let servers = import(
+            r#"{"servers": {
+                "Docs": {"httpUrl": "https://docs.example/mcp", "timeout": 500},
+                "Local": {"type": "stdio", "command": "node", "url": "https://ignored"}
+            }}"#,
+        )
+        .unwrap();
+        let docs = servers.iter().find(|s| s.id == "docs").unwrap();
+        assert_eq!(docs.transport, Transport::Http);
+        assert_eq!(docs.url, "https://docs.example/mcp");
+        assert_eq!(docs.timeout_secs, Some(1));
+
+        let local = servers.iter().find(|s| s.id == "local").unwrap();
+        assert_eq!(local.transport, Transport::Stdio);
+        assert_eq!(local.command, "node");
+
+        // Bare map format.
+        let bare = import(r#"{"raw": {"command": "echo", "cwd": "/tmp"}}"#).unwrap();
+        assert_eq!(bare.len(), 1);
+        assert_eq!(bare[0].cwd.as_deref(), Some("/tmp"));
+    }
 }
