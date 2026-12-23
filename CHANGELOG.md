@@ -11,7 +11,7 @@ versionamento segue o [SemVer](https://semver.org/lang/pt-BR/).
 - Atualizado `rustls` para `0.23.46` (#23).
 
 ### Governança, CI e testes
-- Adicionados `CHANGELOG.md`, `SECURITY.md` e `CONTRIBUTING.md`.
+- Adicionados `LICENSE` (MIT), `CHANGELOG.md`, `SECURITY.md` e `CONTRIBUTING.md`.
 - Tabela de estado do `README.md` atualizada para refletir as ADRs 0024–0026 e os releases publicados.
 - CI ampliado para validar o app desktop também em Windows e macOS (além de Linux).
 - Ampliados os testes de `packages/mcp` e `packages/providers/cli`, e adicionados lint e testes de componentes no frontend.

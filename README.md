@@ -50,8 +50,8 @@ cada fase em [`docs/phases/`](./docs/phases).
 | — | Economia de tokens nas ferramentas, schemas e pedidos ([ADR-0026](./docs/adr/0026-economia-de-tokens-nas-ferramentas-e-nos-pedidos.md)) | ✅ concluída |
 
 Versão atual publicada: **`v0.2.0`** (ver [`CHANGELOG.md`](./CHANGELOG.md)).
-Contribuições e política de segurança em [`CONTRIBUTING.md`](./CONTRIBUTING.md)
-e [`SECURITY.md`](./SECURITY.md).
+Licença [MIT](./LICENSE). Contribuições e política de segurança em
+[`CONTRIBUTING.md`](./CONTRIBUTING.md) e [`SECURITY.md`](./SECURITY.md).
 
 A ordem das Fases 4–5 foi redefinida na
 [ADR-0010](./docs/adr/0010-providers-por-api-com-cadastro-livre.md):
